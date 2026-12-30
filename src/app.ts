@@ -1,0 +1,62 @@
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
+import { swaggerDocument } from './config/swagger';
+import { errorHandler } from './middlewares/errorHandler';
+import { swaggerBasicAuth } from './middlewares/swaggerAuth';
+import apiRoutes from './routes';
+
+const app = express();
+
+app.use(cors());
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+  })
+);
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+
+// Root endpoint
+app.get('/', (_req, res) => {
+  res.json({
+    success: true,
+    app: 'NARA Academic Assistant API',
+    runtime: 'Express.js + TypeScript (Vercel Serverless)',
+    docs: '/api/documentation',
+    health: '/api/ping',
+  });
+});
+
+// Swagger UI (CDN assets so it works reliably on Vercel Serverless)
+const swaggerOptions: swaggerUi.SwaggerUiOptions = {
+  customCssUrl: 'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui.min.css',
+  customJs: [
+    'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui-bundle.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui-standalone-preset.min.js',
+  ],
+};
+
+app.use(
+  '/api/documentation',
+  swaggerBasicAuth,
+  swaggerUi.serve,
+  swaggerUi.setup(swaggerDocument, swaggerOptions)
+);
+
+// API Routes
+app.use('/api', apiRoutes);
+
+// 404 Handler
+app.use((_req, res) => {
+  res.status(404).json({
+    success: false,
+    message: 'Endpoint not found',
+  });
+});
+
+// Global Error Handler
+app.use(errorHandler);
+
+export default app;

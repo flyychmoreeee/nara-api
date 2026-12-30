@@ -1,0 +1,265 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Gender {
+  male
+  female
+}
+
+enum DayOfWeek {
+  monday
+  tuesday
+  wednesday
+  thursday
+  friday
+  saturday
+  sunday
+}
+
+enum ReminderStatus {
+  pending
+  sent
+  failed
+}
+
+enum KasWeekType {
+  routine
+  incidental
+}
+
+enum PaymentMethod {
+  cash
+  qris
+}
+
+enum PaymentStatus {
+  paid
+  unpaid
+}
+
+model Semester {
+  id         Int      @id @default(autoincrement())
+  name       String   @db.VarChar(255)
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @updatedAt @db.Timestamptz
+
+  courses Course[]
+
+  @@index([is_active])
+  @@map("semesters")
+}
+
+model Lecturer {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(255)
+  gender       Gender
+  phone_number String?  @db.VarChar(30)
+  created_at   DateTime @default(now()) @db.Timestamptz
+  updated_at   DateTime @updatedAt @db.Timestamptz
+
+  schedules Schedule[]
+
+  @@map("lecturers")
+}
+
+model CoursePic {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(255)
+  gender       Gender
+  phone_number String   @db.VarChar(30)
+  created_at   DateTime @default(now()) @db.Timestamptz
+  updated_at   DateTime @updatedAt @db.Timestamptz
+
+  schedules Schedule[]
+
+  @@map("course_pics")
+}
+
+model Course {
+  id          Int      @id @default(autoincrement())
+  semester_id Int
+  code        String   @unique @db.VarChar(50)
+  name        String   @db.VarChar(255)
+  credits     Int      @default(2)
+  hours       Int      @default(2)
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @updatedAt @db.Timestamptz
+
+  semester  Semester   @relation(fields: [semester_id], references: [id], onDelete: Cascade)
+  schedules Schedule[]
+  tasks     Task[]
+
+  @@index([semester_id])
+  @@map("courses")
+}
+
+model Schedule {
+  id            Int       @id @default(autoincrement())
+  course_id     Int
+  lecturer_id   Int
+  course_pic_id Int?
+  day           DayOfWeek
+  start_time    String    @db.VarChar(8)
+  end_time      String    @db.VarChar(8)
+  room          String?   @db.VarChar(100)
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now()) @db.Timestamptz
+  updated_at    DateTime  @updatedAt @db.Timestamptz
+
+  course        Course        @relation(fields: [course_id], references: [id], onDelete: Cascade)
+  lecturer      Lecturer      @relation(fields: [lecturer_id], references: [id], onDelete: Cascade)
+  course_pic    CoursePic?    @relation(fields: [course_pic_id], references: [id], onDelete: SetNull)
+  reminder_logs ReminderLog[]
+
+  @@index([course_id])
+  @@index([lecturer_id])
+  @@index([course_pic_id])
+  @@index([day, is_active])
+  @@map("schedules")
+}
+
+model ReminderLog {
+  id               Int            @id @default(autoincrement())
+  schedule_id      Int?
+  type             String         @db.VarChar(30)
+  reminder_date    DateTime       @db.Date
+  target_phone     String         @db.VarChar(100)
+  status           ReminderStatus @default(pending)
+  message          String?        @db.Text
+  response_payload Json?
+  sent_at          DateTime?      @db.Timestamptz
+  created_at       DateTime       @default(now()) @db.Timestamptz
+  updated_at       DateTime       @updatedAt @db.Timestamptz
+
+  schedule Schedule? @relation(fields: [schedule_id], references: [id], onDelete: Cascade)
+
+  @@index([schedule_id, type, reminder_date, status])
+  @@index([type, reminder_date, status])
+  @@index([reminder_date])
+  @@map("reminder_logs")
+}
+
+model Holiday {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(255)
+  start_date  DateTime @db.Date
+  end_date    DateTime @db.Date
+  type        String   @default("custom") @db.VarChar(30)
+  description String?  @db.Text
+  is_active   Boolean  @default(true)
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @updatedAt @db.Timestamptz
+
+  @@index([start_date, end_date])
+  @@index([type])
+  @@index([is_active])
+  @@map("holidays")
+}
+
+model Task {
+  id           Int       @id @default(autoincrement())
+  course_id    Int
+  title        String    @db.VarChar(255)
+  description  String?   @db.Text
+  due_date     DateTime? @db.Timestamptz
+  is_completed Boolean   @default(false)
+  created_at   DateTime  @default(now()) @db.Timestamptz
+  updated_at   DateTime  @updatedAt @db.Timestamptz
+
+  course Course @relation(fields: [course_id], references: [id], onDelete: Cascade)
+
+  @@index([course_id])
+  @@index([is_completed, due_date])
+  @@map("tasks")
+}
+
+model Student {
+  id                Int      @id @default(autoincrement())
+  attendance_number Int
+  name              String   @db.VarChar(255)
+  nickname          String   @db.VarChar(100)
+  is_active         Boolean  @default(true)
+  created_at        DateTime @default(now()) @db.Timestamptz
+  updated_at        DateTime @updatedAt @db.Timestamptz
+
+  payments KasPayment[]
+
+  @@index([is_active, attendance_number])
+  @@map("students")
+}
+
+model KasWeek {
+  id          Int         @id @default(autoincrement())
+  title       String      @db.VarChar(255)
+  type        KasWeekType @default(routine)
+  description String?     @db.Text
+  week        Int?
+  month       Int?
+  year        Int?
+  amount      Int         @default(5000)
+  start_date  DateTime?   @db.Date
+  end_date    DateTime?   @db.Date
+  due_date    DateTime?   @db.Date
+  is_active   Boolean     @default(true)
+  created_at  DateTime    @default(now()) @db.Timestamptz
+  updated_at  DateTime    @updatedAt @db.Timestamptz
+
+  payments KasPayment[]
+
+  @@index([type, is_active])
+  @@index([year, month, week])
+  @@map("kas_weeks")
+}
+
+model KasPayment {
+  id             Int           @id @default(autoincrement())
+  student_id     Int
+  kas_week_id    Int
+  amount_paid    Int
+  payment_method PaymentMethod @default(cash)
+  status         PaymentStatus @default(paid)
+  paid_at        DateTime?     @db.Timestamptz
+  notes          String?       @db.VarChar(255)
+  created_at     DateTime      @default(now()) @db.Timestamptz
+  updated_at     DateTime      @updatedAt @db.Timestamptz
+
+  student  Student @relation(fields: [student_id], references: [id], onDelete: Cascade)
+  kas_week KasWeek @relation(fields: [kas_week_id], references: [id], onDelete: Cascade)
+
+  @@unique([student_id, kas_week_id])
+  @@index([kas_week_id, status])
+  @@index([status, payment_method])
+  @@map("kas_payments")
+}
+
+model KasExpense {
+  id            Int      @id @default(autoincrement())
+  title         String   @db.VarChar(255)
+  amount        Int
+  expense_date  DateTime @db.Date
+  receipt_image String?  @db.Text
+  notes         String?  @db.Text
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @updatedAt @db.Timestamptz
+
+  @@index([expense_date])
+  @@map("kas_expenses")
+}
+
+model KvCache {
+  key        String    @id @db.VarChar(255)
+  value      Json
+  expires_at DateTime? @db.Timestamptz
+  updated_at DateTime  @updatedAt @db.Timestamptz
+
+  @@index([expires_at])
+  @@map("kv_cache")
+}
