@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseId } from '../lib/query';
+import { parseId, parsePagination, resolveSemesterFilter } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeLecturer } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
@@ -26,15 +27,22 @@ const updateSchema = z.object({
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const semesterId = req.query.semester_id ? parseId(String(req.query.semester_id)) : null;
+    const semesterId = await resolveSemesterFilter(req.query.semester_id);
+    const { page, perPage, skip, take } = parsePagination(req.query);
+    const where = semesterId ? { semester_id: semesterId } : undefined;
 
-    const courses = await prisma.course.findMany({
-      where: semesterId ? { semester_id: semesterId } : undefined,
-      include: { semester: true },
-      orderBy: { code: 'asc' },
-    });
+    const [total, courses] = await Promise.all([
+      prisma.course.count({ where }),
+      prisma.course.findMany({
+        where,
+        include: { semester: true },
+        orderBy: { code: 'asc' },
+        skip,
+        take,
+      }),
+    ]);
 
-    res.json({ success: true, data: courses });
+    paginatedResponse(res, courses, total, page, perPage);
   })
 );
 
@@ -47,11 +55,7 @@ router.post(
       include: { semester: true },
     });
 
-    res.status(201).json({
-      success: true,
-      message: 'Course created successfully',
-      data: course,
-    });
+    successResponse(res, course, 'Course created successfully', 201);
   })
 );
 
@@ -60,7 +64,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
@@ -75,19 +79,16 @@ router.get(
     });
 
     if (!course) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
-    res.json({
-      success: true,
-      data: {
-        ...course,
-        schedules: course.schedules.map((s) => ({
-          ...s,
-          lecturer: s.lecturer ? serializeLecturer(s.lecturer) : null,
-        })),
-      },
+    successResponse(res, {
+      ...course,
+      schedules: course.schedules.map((s) => ({
+        ...s,
+        lecturer: s.lecturer ? serializeLecturer(s.lecturer) : null,
+      })),
     });
   })
 );
@@ -97,13 +98,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
     const existing = await prisma.course.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
@@ -114,11 +115,7 @@ router.put(
       include: { semester: true },
     });
 
-    res.json({
-      success: true,
-      message: 'Course updated successfully',
-      data: course,
-    });
+    successResponse(res, course, 'Course updated successfully');
   })
 );
 
@@ -127,22 +124,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
     const existing = await prisma.course.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Course not found' });
+      errorResponse(res, 'Course not found', 404);
       return;
     }
 
     await prisma.course.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Course deleted successfully',
-    });
+    successResponse(res, null, 'Course deleted successfully');
   })
 );
 

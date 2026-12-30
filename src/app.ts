@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerDocument } from './config/swagger';
+import { errorResponse, successResponse } from './lib/response';
 import { errorHandler } from './middlewares/errorHandler';
 import { swaggerBasicAuth } from './middlewares/swaggerAuth';
 import apiRoutes from './routes';
@@ -20,8 +21,7 @@ app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 // Root endpoint
 app.get('/', (_req, res) => {
-  res.json({
-    success: true,
+  successResponse(res, {
     app: 'NARA Academic Assistant API',
     runtime: 'Express.js + TypeScript (Vercel Serverless)',
     docs: '/api/documentation',
@@ -50,10 +50,7 @@ app.use('/api', apiRoutes);
 
 // 404 Handler
 app.use((_req, res) => {
-  res.status(404).json({
-    success: false,
-    message: 'Endpoint not found',
-  });
+  errorResponse(res, 'Endpoint not found', 404);
 });
 
 // Global Error Handler

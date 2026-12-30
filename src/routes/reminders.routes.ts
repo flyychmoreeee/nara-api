@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parseDateOnly, toDateOnlyString } from '../lib/date';
 import { prisma } from '../lib/prisma';
-import { parseBool, parseIntParam } from '../lib/query';
+import { parseBool, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeLecturer } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 import { cronAuth } from '../middlewares/cronAuth';
@@ -27,11 +28,12 @@ router.post(
 
     const response = await fonnteService.sendMessage(validated.phone_number, message);
 
-    res.json({
-      success: response.success,
-      message: response.message,
-      data: response.data,
-    });
+    if (!response.success) {
+      errorResponse(res, response.message, 502, response.data ?? null);
+      return;
+    }
+
+    successResponse(res, response.data ?? null, response.message);
   })
 );
 
@@ -45,12 +47,11 @@ router.post(
 
     const results = await reminderService.sendDMinusOneReminders(dryRun, day, ignoreHoliday);
 
-    res.json({
-      success: true,
-      message: 'H-1 afternoon reminders processed',
-      total: results.length,
-      data: results,
-    });
+    successResponse(
+      res,
+      { total: results.length, items: results },
+      'H-1 afternoon reminders processed'
+    );
   })
 );
 
@@ -64,12 +65,11 @@ router.post(
 
     const results = await reminderService.sendMorningReminders(dryRun, day, ignoreHoliday);
 
-    res.json({
-      success: true,
-      message: 'Morning reminders processed',
-      total: results.length,
-      data: results,
-    });
+    successResponse(
+      res,
+      { total: results.length, items: results },
+      'Morning reminders processed'
+    );
   })
 );
 
@@ -82,12 +82,11 @@ router.post(
 
     const results = await reminderService.sendPreclassReminders(dryRun, ignoreHoliday);
 
-    res.json({
-      success: true,
-      message: 'Pre-class reminders processed',
-      total: results.length,
-      data: results,
-    });
+    successResponse(
+      res,
+      { total: results.length, items: results },
+      'Pre-class reminders processed'
+    );
   })
 );
 
@@ -102,11 +101,31 @@ router.post(
 
     const result = await reminderService.sendDailyTaskReminder(dryRun, group, force, skipEmpty);
 
-    res.json({
-      success: result.status !== 'failed',
-      message: 'Daily task reminder processed',
-      data: result,
-    });
+    if (result.status === 'failed') {
+      errorResponse(res, 'Daily task reminder failed', 502, result);
+      return;
+    }
+
+    successResponse(res, result, 'Daily task reminder processed');
+  })
+);
+
+router.post(
+  '/trigger-announcements',
+  cronAuth,
+  asyncHandler(async (req, res) => {
+    const dryRun = parseBool(req.body?.dry_run) ?? false;
+    const group = req.body?.group ? String(req.body.group) : undefined;
+    const force = parseBool(req.body?.force) ?? false;
+
+    const result = await reminderService.sendDailyAnnouncementReminder(dryRun, group, force);
+
+    if (result.status === 'failed') {
+      errorResponse(res, 'Daily announcement reminder failed', 502, result);
+      return;
+    }
+
+    successResponse(res, result, 'Daily announcement reminder processed');
   })
 );
 
@@ -116,8 +135,7 @@ router.get(
     const type = req.query.type ? String(req.query.type) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
     const date = req.query.date ? String(req.query.date) : undefined;
-    const page = parseIntParam(req.query.page, 1);
-    const perPage = parseIntParam(req.query.per_page, 20);
+    const { page, perPage, skip, take } = parsePagination(req.query, 20);
 
     const where: Prisma.ReminderLogWhereInput = {};
     if (type) where.type = type;
@@ -138,8 +156,8 @@ router.get(
           },
         },
         orderBy: { id: 'desc' },
-        skip: (page - 1) * perPage,
-        take: perPage,
+        skip,
+        take,
       }),
     ]);
 
@@ -154,16 +172,7 @@ router.get(
         : null,
     }));
 
-    res.json({
-      success: true,
-      data: {
-        current_page: page,
-        data: items,
-        last_page: Math.max(1, Math.ceil(total / perPage)),
-        per_page: perPage,
-        total,
-      },
-    });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 

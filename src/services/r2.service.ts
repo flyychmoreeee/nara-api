@@ -38,13 +38,14 @@ class R2Service {
   }
 
   /**
-   * Upload a receipt image buffer to Cloudflare R2 and return its public URL
+   * Upload any file buffer to a specified folder in Cloudflare R2 and return its public URL
    */
-  public async uploadReceipt(file: Express.Multer.File): Promise<string> {
+  public async uploadFile(file: Express.Multer.File, folder: string): Promise<string> {
     const client = this.getClient();
     const ext = path.extname(file.originalname || '').toLowerCase() || this.mimeToExt(file.mimetype);
     const uniqueId = crypto.randomUUID();
-    const key = `receipts/${Date.now()}-${uniqueId}${ext}`;
+    const cleanFolder = folder.replace(/^\/+|\/+$/g, '');
+    const key = `${cleanFolder}/${Date.now()}-${uniqueId}${ext}`;
 
     await client.send(
       new PutObjectCommand({
@@ -60,9 +61,23 @@ class R2Service {
   }
 
   /**
-   * Delete an existing receipt image from Cloudflare R2 by its public URL or object key
+   * Upload a receipt image buffer to Cloudflare R2 and return its public URL
    */
-  public async deleteReceipt(urlOrKey: string | null | undefined): Promise<void> {
+  public async uploadReceipt(file: Express.Multer.File): Promise<string> {
+    return this.uploadFile(file, 'receipts');
+  }
+
+  /**
+   * Upload an announcement attachment (PDF or image) to Cloudflare R2 and return its public URL
+   */
+  public async uploadAnnouncementAttachment(file: Express.Multer.File): Promise<string> {
+    return this.uploadFile(file, 'announcements');
+  }
+
+  /**
+   * Delete an existing object from Cloudflare R2 by its public URL or object key
+   */
+  public async deleteFile(urlOrKey: string | null | undefined): Promise<void> {
     if (!urlOrKey || !this.isConfigured()) return;
 
     const key = this.extractKey(urlOrKey);
@@ -79,6 +94,13 @@ class R2Service {
     } catch (err) {
       console.warn(`[R2] Failed to delete object "${key}":`, err);
     }
+  }
+
+  /**
+   * Delete an existing receipt image from Cloudflare R2
+   */
+  public async deleteReceipt(urlOrKey: string | null | undefined): Promise<void> {
+    return this.deleteFile(urlOrKey);
   }
 
   private extractKey(urlOrKey: string): string | null {
@@ -102,6 +124,8 @@ class R2Service {
 
   private mimeToExt(mime: string): string {
     switch (mime) {
+      case 'application/pdf':
+        return '.pdf';
       case 'image/png':
         return '.png';
       case 'image/webp':

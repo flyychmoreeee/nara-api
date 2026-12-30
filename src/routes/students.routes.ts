@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseBool, parseId, parseIntParam } from '../lib/query';
+import { parseBool, parseId, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
 const router = Router();
@@ -26,8 +27,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const isActive = parseBool(req.query.is_active);
     const search = req.query.search ? String(req.query.search).trim() : '';
-    const page = parseIntParam(req.query.page, 1);
-    const perPage = parseIntParam(req.query.per_page, 10);
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const where: Prisma.StudentWhereInput = {};
     if (isActive !== undefined) {
@@ -48,21 +48,12 @@ router.get(
       prisma.student.findMany({
         where,
         orderBy: { attendance_number: 'asc' },
-        skip: (page - 1) * perPage,
-        take: perPage,
+        skip,
+        take,
       }),
     ]);
 
-    res.json({
-      success: true,
-      data: students,
-      pagination: {
-        current_page: page,
-        last_page: Math.max(1, Math.ceil(total / perPage)),
-        per_page: perPage,
-        total,
-      },
-    });
+    paginatedResponse(res, students, total, page, perPage);
   })
 );
 
@@ -72,11 +63,7 @@ router.post(
     const validated = createSchema.parse(req.body);
     const student = await prisma.student.create({ data: validated });
 
-    res.status(201).json({
-      success: true,
-      message: 'Student created successfully',
-      data: student,
-    });
+    successResponse(res, student, 'Student created successfully', 201);
   })
 );
 
@@ -85,17 +72,17 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
     const student = await prisma.student.findUnique({ where: { id } });
     if (!student) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
-    res.json({ success: true, data: student });
+    successResponse(res, student);
   })
 );
 
@@ -104,13 +91,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
     const existing = await prisma.student.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
@@ -120,11 +107,7 @@ router.put(
       data: validated,
     });
 
-    res.json({
-      success: true,
-      message: 'Student updated successfully',
-      data: student,
-    });
+    successResponse(res, student, 'Student updated successfully');
   })
 );
 
@@ -133,22 +116,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
     const existing = await prisma.student.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 404);
       return;
     }
 
     await prisma.student.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Student deleted successfully',
-    });
+    successResponse(res, null, 'Student deleted successfully');
   })
 );
 

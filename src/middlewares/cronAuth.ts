@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
+import { errorResponse } from '../lib/response';
 
 /**
  * Optional secret guard for cron-triggered endpoints.
@@ -30,8 +31,5 @@ export function cronAuth(req: Request, res: Response, next: NextFunction): void 
     return;
   }
 
-  res.status(401).json({
-    success: false,
-    message: 'Unauthorized cron trigger',
-  });
+  errorResponse(res, 'Unauthorized cron trigger', 401);
 }

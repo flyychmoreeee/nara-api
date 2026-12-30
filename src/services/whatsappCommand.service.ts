@@ -101,6 +101,13 @@ class WhatsAppCommandHandler {
     } else if (normalizedCommand === '!kas' || normalizedCommand === '/kas') {
       responseMessage = await this.handleKasCommand();
     } else if (
+      normalizedCommand === '!info' ||
+      normalizedCommand === '/info' ||
+      normalizedCommand === '!pengumuman' ||
+      normalizedCommand === '/pengumuman'
+    ) {
+      responseMessage = await this.handleAnnouncementsCommand();
+    } else if (
       normalizedCommand === '!help' ||
       normalizedCommand === '/help' ||
       normalizedCommand === '!menu' ||
@@ -286,6 +293,11 @@ class WhatsAppCommandHandler {
     return message.trim();
   }
 
+  public async handleAnnouncementsCommand(): Promise<string> {
+    const announcements = await reminderService.getActiveAnnouncements();
+    return reminderService.formatAnnouncementsMessage(announcements, false);
+  }
+
   public handleHelpCommand(currentUsage: number, dailyLimit: number): string {
     const remaining = Math.max(0, dailyLimit - currentUsage);
 
@@ -293,6 +305,7 @@ class WhatsAppCommandHandler {
       `*1E-SIB ACADEMIC ASSISTANT*\n\n` +
       `Halo! Berikut daftar perintah yang bisa kamu gunakan:\n\n` +
       `• *!tugas* : Cek daftar tugas aktif per mata kuliah\n` +
+      `• *!info* : Cek pengumuman & info penting kelas beserta lampirannya\n` +
       `• *!jadwal* : Cek jadwal perkuliahan hari ini\n` +
       `• *!jadwal besok* : Cek jadwal perkuliahan esok hari\n` +
       `• *!dosen* : Cek daftar kontak dosen & PJ mata kuliah\n` +

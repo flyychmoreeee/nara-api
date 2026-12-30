@@ -1,4 +1,4 @@
-import { Course, DayOfWeek, Prisma, Task } from '@prisma/client';
+import { Announcement, AnnouncementAttachment, Course, DayOfWeek, Prisma, Task } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import {
@@ -14,6 +14,7 @@ import { fonnteService } from './fonnte.service';
 import { holidayService } from './holiday.service';
 
 type TaskWithCourse = Task & { course: Course | null };
+type AnnouncementWithAttachments = Announcement & { attachments: AnnouncementAttachment[] };
 
 class ReminderService {
   /**
@@ -565,6 +566,256 @@ class ReminderService {
       group,
       target_date: todayDateStr,
       task_count: tasks.length,
+      message,
+      response: sendResult,
+    };
+  }
+
+  /**
+   * Fetch all currently active announcements whose deadline has not passed today (WIB)
+   */
+  public async getActiveAnnouncements(): Promise<AnnouncementWithAttachments[]> {
+    const startOfTodayWib = nowWib().startOf('day').toDate();
+
+    return prisma.announcement.findMany({
+      where: {
+        is_active: true,
+        OR: [{ deadline: null }, { deadline: { gte: startOfTodayWib } }],
+      },
+      include: {
+        attachments: {
+          orderBy: { id: 'asc' },
+        },
+      },
+      orderBy: [{ deadline: { sort: 'asc', nulls: 'last' } }, { created_at: 'desc' }],
+    });
+  }
+
+  /**
+   * Format announcements list into neat WhatsApp markdown message
+   */
+  public formatAnnouncementsMessage(
+    announcements: AnnouncementWithAttachments[],
+    isReminder = false
+  ): string {
+    if (announcements.length === 0) {
+      return `📢 *INFO & PENGUMUMAN*\n\nSaat ini belum ada pengumuman atau informasi aktif.`;
+    }
+
+    const now = nowWib();
+    const todayDateStr = formatIndo(now, 'dddd, DD MMMM YYYY');
+    const headerTitle = isReminder
+      ? 'REMINDER INFO PENTING KELAS'
+      : 'INFO & PENGUMUMAN PENTING';
+    const subHeader = isReminder
+      ? '⏰ _Pengingat Otomatis Harian (Pukul 18:00 WIB)_\n'
+      : '';
+
+    let message =
+      `📢 *${headerTitle}*\n` +
+      subHeader +
+      `📅 _${todayDateStr}_\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n`;
+
+    announcements.forEach((item, index) => {
+      if (index > 0) {
+        message += '\n────────────────────\n';
+      }
+
+      message += `\n${index + 1}. *${item.title}*\n`;
+
+      if (item.deadline) {
+        const due = toWib(item.deadline);
+        const deadlineStr =
+          due.hour() === 0 && due.minute() === 0
+            ? formatIndo(due, 'DD MMM YYYY')
+            : `${formatIndo(due, 'DD MMM YYYY, HH:mm')} WIB`;
+
+        let statusBadge = '';
+        if (due.format('YYYY-MM-DD') === now.format('YYYY-MM-DD')) {
+          statusBadge = ' 🔥 _(Terakhir Hari Ini!)_';
+        } else if (due.format('YYYY-MM-DD') === now.add(1, 'day').format('YYYY-MM-DD')) {
+          statusBadge = ' ⏳ _(Besok!)_';
+        } else {
+          const diffDays = Math.ceil(due.startOf('day').diff(now.startOf('day'), 'day', true));
+          if (diffDays > 0 && diffDays <= 7) {
+            statusBadge = ` 🗓️ _(${diffDays} hari lagi)_`;
+          }
+        }
+
+        message += `   • *Batas Akhir:* ${deadlineStr}${statusBadge}\n`;
+      }
+
+      const content = (item.content ?? '').trim();
+      if (content) {
+        message += `   • *Info:* ${content}\n`;
+      }
+
+      const actionUrl = (item.action_url ?? '').trim();
+      if (actionUrl) {
+        message += `   • *Link:* ${actionUrl}\n`;
+      }
+
+      if (item.attachments.length > 0) {
+        message += `   • *Lampiran:*\n`;
+        for (const att of item.attachments) {
+          const icon = att.file_type === 'pdf' ? '📄' : '🖼️';
+          message += `     ${icon} ${att.file_name}\n       ${att.file_url}\n`;
+        }
+      }
+    });
+
+    message +=
+      `\n━━━━━━━━━━━━━━━━━━━━\n` +
+      `💡 _Jangan lupa segera dikerjakan sebelum batas waktunya ya!_`;
+
+    return message.trim();
+  }
+
+  /**
+   * Send daily announcement reminder (at 18:00 WIB, runs even on holidays).
+   * Automatically skips when there are no active announcements.
+   */
+  public async sendDailyAnnouncementReminder(
+    dryRun = false,
+    targetGroup?: string,
+    force = false
+  ): Promise<Record<string, unknown>> {
+    const group = targetGroup || env.fonnte.allowedGroupId;
+
+    if (!group) {
+      console.warn('[Reminder] Daily announcement skipped: FONNTE_ALLOWED_GROUP_ID is not configured');
+      return {
+        status: 'skipped',
+        reason: 'No WhatsApp group ID configured',
+      };
+    }
+
+    const todayDateStr = nowWib().format('YYYY-MM-DD');
+    const todayDateObj = parseDateOnly(todayDateStr);
+
+    if (!force && !dryRun) {
+      const alreadySent = await prisma.reminderLog.findFirst({
+        where: {
+          type: 'daily_announcement',
+          reminder_date: todayDateObj,
+          status: 'sent',
+        },
+      });
+
+      if (alreadySent) {
+        return {
+          status: 'skipped',
+          group,
+          reason: 'Already sent today',
+        };
+      }
+    }
+
+    const announcements = await this.getActiveAnnouncements();
+
+    if (announcements.length === 0) {
+      return {
+        status: 'skipped',
+        group,
+        target_date: todayDateStr,
+        announcement_count: 0,
+        reason: 'No active announcements to remind',
+      };
+    }
+
+    const message = this.formatAnnouncementsMessage(announcements, true);
+
+    if (dryRun) {
+      return {
+        status: 'dry_run',
+        group,
+        target_date: todayDateStr,
+        announcement_count: announcements.length,
+        message,
+      };
+    }
+
+    const sendResult = await fonnteService.sendMessage(group, message);
+    const status = sendResult.status === 'sent' ? 'sent' : 'failed';
+
+    await prisma.reminderLog.create({
+      data: {
+        schedule_id: null,
+        type: 'daily_announcement',
+        reminder_date: todayDateObj,
+        target_phone: group,
+        status,
+        message,
+        response_payload: (sendResult.data ?? {
+          error: sendResult.message ?? 'Unknown error',
+        }) as Prisma.InputJsonValue,
+        sent_at: status === 'sent' ? new Date() : null,
+      },
+    });
+
+    return {
+      status,
+      group,
+      target_date: todayDateStr,
+      announcement_count: announcements.length,
+      message,
+      response: sendResult,
+    };
+  }
+
+  /**
+   * Immediately broadcast a single announcement to the WhatsApp group
+   */
+  public async broadcastAnnouncement(
+    announcement: AnnouncementWithAttachments,
+    dryRun = false,
+    targetGroup?: string
+  ): Promise<Record<string, unknown>> {
+    const group = targetGroup || env.fonnte.allowedGroupId;
+
+    if (!group) {
+      return {
+        status: 'skipped',
+        reason: 'No WhatsApp group ID configured',
+      };
+    }
+
+    const todayDateStr = nowWib().format('YYYY-MM-DD');
+    const todayDateObj = parseDateOnly(todayDateStr);
+    const message = this.formatAnnouncementsMessage([announcement], false);
+
+    if (dryRun) {
+      return {
+        status: 'dry_run',
+        group,
+        announcement_id: announcement.id,
+        message,
+      };
+    }
+
+    const sendResult = await fonnteService.sendMessage(group, message);
+    const status = sendResult.status === 'sent' ? 'sent' : 'failed';
+
+    await prisma.reminderLog.create({
+      data: {
+        schedule_id: null,
+        type: 'announcement_broadcast',
+        reminder_date: todayDateObj,
+        target_phone: group,
+        status,
+        message,
+        response_payload: (sendResult.data ?? {
+          error: sendResult.message ?? 'Unknown error',
+        }) as Prisma.InputJsonValue,
+        sent_at: status === 'sent' ? new Date() : null,
+      },
+    });
+
+    return {
+      status,
+      group,
+      announcement_id: announcement.id,
       message,
       response: sendResult,
     };

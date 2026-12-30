@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseId } from '../lib/query';
+import { parseId, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
 const router = Router();
@@ -18,18 +19,25 @@ const updateSchema = z.object({
 
 router.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const semesters = await prisma.semester.findMany({
-      include: { _count: { select: { courses: true } } },
-      orderBy: { created_at: 'desc' },
-    });
+  asyncHandler(async (req, res) => {
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
-    const data = semesters.map(({ _count, ...rest }) => ({
+    const [total, semesters] = await Promise.all([
+      prisma.semester.count(),
+      prisma.semester.findMany({
+        include: { _count: { select: { courses: true } } },
+        orderBy: { created_at: 'desc' },
+        skip,
+        take,
+      }),
+    ]);
+
+    const items = semesters.map(({ _count, ...rest }) => ({
       ...rest,
       courses_count: _count.courses,
     }));
 
-    res.json({ success: true, data });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 
@@ -49,11 +57,7 @@ router.post(
       data: validated,
     });
 
-    res.status(201).json({
-      success: true,
-      message: 'Semester created successfully',
-      data: semester,
-    });
+    successResponse(res, semester, 'Semester created successfully', 201);
   })
 );
 
@@ -62,7 +66,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
@@ -72,11 +76,11 @@ router.get(
     });
 
     if (!semester) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
-    res.json({ success: true, data: semester });
+    successResponse(res, semester);
   })
 );
 
@@ -85,13 +89,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
     const existing = await prisma.semester.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
@@ -109,11 +113,7 @@ router.put(
       data: validated,
     });
 
-    res.json({
-      success: true,
-      message: 'Semester updated successfully',
-      data: semester,
-    });
+    successResponse(res, semester, 'Semester updated successfully');
   })
 );
 
@@ -122,22 +122,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
     const existing = await prisma.semester.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Semester not found' });
+      errorResponse(res, 'Semester not found', 404);
       return;
     }
 
     await prisma.semester.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Semester deleted successfully',
-    });
+    successResponse(res, null, 'Semester deleted successfully');
   })
 );
 

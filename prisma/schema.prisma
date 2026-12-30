@@ -44,6 +44,11 @@ enum PaymentStatus {
   unpaid
 }
 
+enum AttachmentType {
+  image
+  pdf
+}
+
 model Semester {
   id         Int      @id @default(autoincrement())
   name       String   @db.VarChar(255)
@@ -86,7 +91,7 @@ model CoursePic {
 model Course {
   id          Int      @id @default(autoincrement())
   semester_id Int
-  code        String   @unique @db.VarChar(50)
+  code        String   @db.VarChar(50)
   name        String   @db.VarChar(255)
   credits     Int      @default(2)
   hours       Int      @default(2)
@@ -97,6 +102,7 @@ model Course {
   schedules Schedule[]
   tasks     Task[]
 
+  @@unique([semester_id, code])
   @@index([semester_id])
   @@map("courses")
 }
@@ -115,7 +121,7 @@ model Schedule {
   updated_at    DateTime  @updatedAt @db.Timestamptz
 
   course        Course        @relation(fields: [course_id], references: [id], onDelete: Cascade)
-  lecturer      Lecturer      @relation(fields: [lecturer_id], references: [id], onDelete: Cascade)
+  lecturer      Lecturer      @relation(fields: [lecturer_id], references: [id], onDelete: Restrict)
   course_pic    CoursePic?    @relation(fields: [course_pic_id], references: [id], onDelete: SetNull)
   reminder_logs ReminderLog[]
 
@@ -262,4 +268,36 @@ model KvCache {
 
   @@index([expires_at])
   @@map("kv_cache")
+}
+
+model Announcement {
+  id         Int       @id @default(autoincrement())
+  title      String    @db.VarChar(255)
+  content    String?   @db.Text
+  action_url String?   @db.Text
+  deadline   DateTime? @db.Timestamptz
+  is_active  Boolean   @default(true)
+  created_at DateTime  @default(now()) @db.Timestamptz
+  updated_at DateTime  @updatedAt @db.Timestamptz
+
+  attachments AnnouncementAttachment[]
+
+  @@index([is_active, deadline])
+  @@map("announcements")
+}
+
+model AnnouncementAttachment {
+  id              Int            @id @default(autoincrement())
+  announcement_id Int
+  file_url        String         @db.Text
+  file_name       String         @db.VarChar(255)
+  file_type       AttachmentType
+  mime_type       String         @db.VarChar(100)
+  file_size       Int
+  created_at      DateTime       @default(now()) @db.Timestamptz
+
+  announcement Announcement @relation(fields: [announcement_id], references: [id], onDelete: Cascade)
+
+  @@index([announcement_id])
+  @@map("announcement_attachments")
 }

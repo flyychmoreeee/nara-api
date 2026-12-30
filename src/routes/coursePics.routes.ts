@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseId } from '../lib/query';
+import { parseId, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeLecturer } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
@@ -21,18 +22,25 @@ const updateSchema = z.object({
 
 router.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const pics = await prisma.coursePic.findMany({
-      include: { _count: { select: { schedules: true } } },
-      orderBy: { name: 'asc' },
-    });
+  asyncHandler(async (req, res) => {
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
-    const data = pics.map(({ _count, ...rest }) => ({
+    const [total, pics] = await Promise.all([
+      prisma.coursePic.count(),
+      prisma.coursePic.findMany({
+        include: { _count: { select: { schedules: true } } },
+        orderBy: { name: 'asc' },
+        skip,
+        take,
+      }),
+    ]);
+
+    const items = pics.map(({ _count, ...rest }) => ({
       ...rest,
       schedules_count: _count.schedules,
     }));
 
-    res.json({ success: true, data });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 
@@ -42,11 +50,7 @@ router.post(
     const validated = createSchema.parse(req.body);
     const pic = await prisma.coursePic.create({ data: validated });
 
-    res.status(201).json({
-      success: true,
-      message: 'Course PIC created successfully',
-      data: pic,
-    });
+    successResponse(res, pic, 'Course PIC created successfully', 201);
   })
 );
 
@@ -55,7 +59,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
@@ -69,19 +73,16 @@ router.get(
     });
 
     if (!pic) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
-    res.json({
-      success: true,
-      data: {
-        ...pic,
-        schedules: pic.schedules.map((s) => ({
-          ...s,
-          lecturer: s.lecturer ? serializeLecturer(s.lecturer) : null,
-        })),
-      },
+    successResponse(res, {
+      ...pic,
+      schedules: pic.schedules.map((s) => ({
+        ...s,
+        lecturer: s.lecturer ? serializeLecturer(s.lecturer) : null,
+      })),
     });
   })
 );
@@ -91,13 +92,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
     const existing = await prisma.coursePic.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
@@ -107,11 +108,7 @@ router.put(
       data: validated,
     });
 
-    res.json({
-      success: true,
-      message: 'Course PIC updated successfully',
-      data: pic,
-    });
+    successResponse(res, pic, 'Course PIC updated successfully');
   })
 );
 
@@ -120,22 +117,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
     const existing = await prisma.coursePic.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Course PIC not found' });
+      errorResponse(res, 'Course PIC not found', 404);
       return;
     }
 
     await prisma.coursePic.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Course PIC deleted successfully',
-    });
+    successResponse(res, null, 'Course PIC deleted successfully');
   })
 );
 

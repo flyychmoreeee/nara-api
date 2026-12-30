@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { normalizeTime } from '../lib/date';
 import { prisma } from '../lib/prisma';
-import { parseBool, parseId } from '../lib/query';
+import { parseBool, parseId, parsePagination, resolveSemesterFilter } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeLecturer } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
@@ -57,8 +58,9 @@ router.get(
   '/',
   asyncHandler(async (req, res) => {
     const dayRaw = req.query.day ? String(req.query.day).toLowerCase() : undefined;
-    const semesterId = req.query.semester_id ? parseId(String(req.query.semester_id)) : null;
+    const semesterId = await resolveSemesterFilter(req.query.semester_id);
     const isActive = parseBool(req.query.is_active);
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const schedules = await prisma.schedule.findMany({
       where: {
@@ -77,12 +79,13 @@ router.get(
       return DAY_ORDER[a.day] - DAY_ORDER[b.day] || a.start_time.localeCompare(b.start_time);
     });
 
-    const data = schedules.map((s) => ({
+    const total = schedules.length;
+    const items = schedules.slice(skip, skip + take).map((s) => ({
       ...s,
       lecturer: s.lecturer ? serializeLecturer(s.lecturer) : null,
     }));
 
-    res.json({ success: true, data });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 
@@ -103,14 +106,15 @@ router.post(
       },
     });
 
-    res.status(201).json({
-      success: true,
-      message: 'Schedule created successfully',
-      data: {
+    successResponse(
+      res,
+      {
         ...schedule,
         lecturer: schedule.lecturer ? serializeLecturer(schedule.lecturer) : null,
       },
-    });
+      'Schedule created successfully',
+      201
+    );
   })
 );
 
@@ -119,7 +123,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
@@ -133,16 +137,13 @@ router.get(
     });
 
     if (!schedule) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
-    res.json({
-      success: true,
-      data: {
-        ...schedule,
-        lecturer: schedule.lecturer ? serializeLecturer(schedule.lecturer) : null,
-      },
+    successResponse(res, {
+      ...schedule,
+      lecturer: schedule.lecturer ? serializeLecturer(schedule.lecturer) : null,
     });
   })
 );
@@ -152,13 +153,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
     const existing = await prisma.schedule.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
@@ -177,14 +178,14 @@ router.put(
       },
     });
 
-    res.json({
-      success: true,
-      message: 'Schedule updated successfully',
-      data: {
+    successResponse(
+      res,
+      {
         ...schedule,
         lecturer: schedule.lecturer ? serializeLecturer(schedule.lecturer) : null,
       },
-    });
+      'Schedule updated successfully'
+    );
   })
 );
 
@@ -193,22 +194,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
     const existing = await prisma.schedule.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Schedule not found' });
+      errorResponse(res, 'Schedule not found', 404);
       return;
     }
 
     await prisma.schedule.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Schedule deleted successfully',
-    });
+    successResponse(res, null, 'Schedule deleted successfully');
   })
 );
 

@@ -1,14 +1,12 @@
 import { Router } from 'express';
+import { successResponse } from '../lib/response';
 import { asyncHandler } from '../middlewares/asyncHandler';
 import { FonnteWebhookPayload, whatsAppCommandHandler } from '../services/whatsappCommand.service';
 
 const router = Router();
 
 router.get('/fonnte', (_req, res) => {
-  res.json({
-    status: true,
-    message: 'NARA Fonnte webhook endpoint is active and ready.',
-  });
+  successResponse(res, { status: 'active' }, 'NARA Fonnte webhook endpoint is active and ready.');
 });
 
 router.post(
@@ -26,16 +24,7 @@ router.post(
 
     const result = await whatsAppCommandHandler.handle(payload);
 
-    const responsePayload: Record<string, unknown> = {
-      success: true,
-      data: result,
-    };
-
-    if (typeof result.reply_message === 'string' && result.reply_message.length > 0) {
-      responsePayload.reply = result.reply_message;
-    }
-
-    res.json(responsePayload);
+    successResponse(res, result);
   })
 );
 

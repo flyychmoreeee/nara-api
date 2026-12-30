@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseId } from '../lib/query';
+import { parseId, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeLecturer } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
@@ -21,18 +22,25 @@ const updateSchema = z.object({
 
 router.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const lecturers = await prisma.lecturer.findMany({
-      include: { _count: { select: { schedules: true } } },
-      orderBy: { name: 'asc' },
-    });
+  asyncHandler(async (req, res) => {
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
-    const data = lecturers.map(({ _count, ...rest }) => ({
+    const [total, lecturers] = await Promise.all([
+      prisma.lecturer.count(),
+      prisma.lecturer.findMany({
+        include: { _count: { select: { schedules: true } } },
+        orderBy: { name: 'asc' },
+        skip,
+        take,
+      }),
+    ]);
+
+    const items = lecturers.map(({ _count, ...rest }) => ({
       ...serializeLecturer(rest),
       schedules_count: _count.schedules,
     }));
 
-    res.json({ success: true, data });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 
@@ -42,11 +50,7 @@ router.post(
     const validated = createSchema.parse(req.body);
     const lecturer = await prisma.lecturer.create({ data: validated });
 
-    res.status(201).json({
-      success: true,
-      message: 'Lecturer created successfully',
-      data: serializeLecturer(lecturer),
-    });
+    successResponse(res, serializeLecturer(lecturer), 'Lecturer created successfully', 201);
   })
 );
 
@@ -55,7 +59,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
       return;
     }
 
@@ -69,11 +73,11 @@ router.get(
     });
 
     if (!lecturer) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
       return;
     }
 
-    res.json({ success: true, data: serializeLecturer(lecturer) });
+    successResponse(res, serializeLecturer(lecturer));
   })
 );
 
@@ -82,13 +86,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
       return;
     }
 
     const existing = await prisma.lecturer.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
       return;
     }
 
@@ -98,11 +102,7 @@ router.put(
       data: validated,
     });
 
-    res.json({
-      success: true,
-      message: 'Lecturer updated successfully',
-      data: serializeLecturer(lecturer),
-    });
+    successResponse(res, serializeLecturer(lecturer), 'Lecturer updated successfully');
   })
 );
 
@@ -111,22 +111,31 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
       return;
     }
 
-    const existing = await prisma.lecturer.findUnique({ where: { id } });
+    const existing = await prisma.lecturer.findUnique({
+      where: { id },
+      include: { _count: { select: { schedules: true } } },
+    });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Lecturer not found' });
+      errorResponse(res, 'Lecturer not found', 404);
+      return;
+    }
+
+    if (existing._count.schedules > 0) {
+      errorResponse(
+        res,
+        'Dosen tidak dapat dihapus karena masih terhubung dengan riwayat jadwal.',
+        409
+      );
       return;
     }
 
     await prisma.lecturer.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Lecturer deleted successfully',
-    });
+    successResponse(res, null, 'Lecturer deleted successfully');
   })
 );
 

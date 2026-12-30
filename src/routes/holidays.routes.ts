@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { nowWib, parseDateOnly } from '../lib/date';
 import { prisma } from '../lib/prisma';
-import { parseId } from '../lib/query';
+import { parseId, parsePagination } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { serializeHoliday } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 import { cronAuth } from '../middlewares/cronAuth';
@@ -38,8 +39,7 @@ router.get(
     const isHoliday = await holidayService.isHoliday(date);
     const holidayDetails = isHoliday ? await holidayService.getHoliday(date) : null;
 
-    res.json({
-      success: true,
+    successResponse(res, {
       date,
       is_holiday: isHoliday,
       holiday: holidayDetails ? serializeHoliday(holidayDetails) : null,
@@ -54,12 +54,14 @@ router.post(
     const year = Number(req.body?.year) || nowWib().year();
     const synced = await holidayService.syncNationalHolidays(year);
 
-    res.json({
-      success: true,
-      message: `Berhasil sinkronisasi ${synced.length} hari libur nasional untuk tahun ${year}.`,
-      synced_count: synced.length,
-      data: synced.map(serializeHoliday),
-    });
+    successResponse(
+      res,
+      {
+        synced_count: synced.length,
+        items: synced.map(serializeHoliday),
+      },
+      `Berhasil sinkronisasi ${synced.length} hari libur nasional untuk tahun ${year}.`
+    );
   })
 );
 
@@ -68,6 +70,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const year = req.query.year ? Number(req.query.year) : null;
     const type = req.query.type ? String(req.query.type) : undefined;
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const where: Prisma.HolidayWhereInput = {};
     if (year && Number.isInteger(year)) {
@@ -83,15 +86,17 @@ router.get(
       where.type = type;
     }
 
-    const holidays = await prisma.holiday.findMany({
-      where,
-      orderBy: { start_date: 'asc' },
-    });
+    const [total, holidays] = await Promise.all([
+      prisma.holiday.count({ where }),
+      prisma.holiday.findMany({
+        where,
+        orderBy: { start_date: 'asc' },
+        skip,
+        take,
+      }),
+    ]);
 
-    res.json({
-      success: true,
-      data: holidays.map(serializeHoliday),
-    });
+    paginatedResponse(res, holidays.map(serializeHoliday), total, page, perPage);
   })
 );
 
@@ -102,9 +107,7 @@ router.post(
     const endDateStr = validated.end_date || validated.start_date;
 
     if (endDateStr < validated.start_date) {
-      res.status(422).json({
-        success: false,
-        message: 'Validation error',
+      errorResponse(res, 'Validation error', 422, {
         errors: { end_date: ['end_date harus sama atau setelah start_date'] },
       });
       return;
@@ -121,11 +124,7 @@ router.post(
       },
     });
 
-    res.status(201).json({
-      success: true,
-      message: 'Hari libur berhasil ditambahkan.',
-      data: serializeHoliday(holiday),
-    });
+    successResponse(res, serializeHoliday(holiday), 'Hari libur berhasil ditambahkan.', 201);
   })
 );
 
@@ -134,17 +133,17 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
     const holiday = await prisma.holiday.findUnique({ where: { id } });
     if (!holiday) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
-    res.json({ success: true, data: serializeHoliday(holiday) });
+    successResponse(res, serializeHoliday(holiday));
   })
 );
 
@@ -153,13 +152,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
     const existing = await prisma.holiday.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
@@ -176,11 +175,7 @@ router.put(
       },
     });
 
-    res.json({
-      success: true,
-      message: 'Hari libur berhasil diperbarui.',
-      data: serializeHoliday(holiday),
-    });
+    successResponse(res, serializeHoliday(holiday), 'Hari libur berhasil diperbarui.');
   })
 );
 
@@ -189,22 +184,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
     const existing = await prisma.holiday.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Holiday not found' });
+      errorResponse(res, 'Holiday not found', 404);
       return;
     }
 
     await prisma.holiday.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Hari libur berhasil dihapus.',
-    });
+    successResponse(res, null, 'Hari libur berhasil dihapus.');
   })
 );
 

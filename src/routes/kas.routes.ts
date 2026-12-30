@@ -3,7 +3,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parseDateOnly } from '../lib/date';
 import { prisma } from '../lib/prisma';
-import { parseId, parseIntParam } from '../lib/query';
+import { parseId, parseIntParam, parsePagination } from '../lib/query';
+import {
+  buildPaginationMeta,
+  errorResponse,
+  paginatedResponse,
+  successResponse,
+} from '../lib/response';
 import { serializeKasExpense, serializeKasWeek } from '../lib/serializers';
 import { asyncHandler } from '../middlewares/asyncHandler';
 import { uploadReceiptMiddleware } from '../middlewares/upload';
@@ -85,17 +91,14 @@ router.get(
       take: 5,
     });
 
-    res.json({
-      success: true,
-      data: {
-        balance,
-        total_income: totalIncome,
-        total_cash_income: totalCashIncome,
-        total_qris_income: totalQrisIncome,
-        total_expense: totalExpense,
-        active_week: activeWeekStats,
-        recent_expenses: recentExpenses.map(serializeKasExpense),
-      },
+    successResponse(res, {
+      balance,
+      total_income: totalIncome,
+      total_cash_income: totalCashIncome,
+      total_qris_income: totalQrisIncome,
+      total_expense: totalExpense,
+      active_week: activeWeekStats,
+      recent_expenses: recentExpenses.map(serializeKasExpense),
     });
   })
 );
@@ -187,8 +190,7 @@ router.get(
       };
     });
 
-    res.json({
-      success: true,
+    successResponse(res, {
       weeks: weeks.map(serializeKasWeek),
       students: matrix,
     });
@@ -214,11 +216,11 @@ router.post(
     ]);
 
     if (!student) {
-      res.status(422).json({ success: false, message: 'Student not found' });
+      errorResponse(res, 'Student not found', 422);
       return;
     }
     if (!week) {
-      res.status(422).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 422);
       return;
     }
 
@@ -280,10 +282,9 @@ router.post(
 
     await kasSpreadsheetService.syncQuietly();
 
-    res.json({
-      success: true,
-      message,
-      data: {
+    successResponse(
+      res,
+      {
         student_id: payment.student_id,
         kas_week_id: payment.kas_week_id,
         status: payment.status,
@@ -293,7 +294,8 @@ router.post(
         amount_paid: payment.amount_paid,
         notes: payment.notes,
       },
-    });
+      message
+    );
   })
 );
 
@@ -302,17 +304,19 @@ router.get(
   asyncHandler(async (req, res) => {
     const weekId = parseId(req.params.weekId);
     if (!weekId) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     const week = await prisma.kasWeek.findUnique({ where: { id: weekId } });
     if (!week) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     const search = req.query.search ? String(req.query.search).trim() : '';
+    const { page, perPage, skip, take } = parsePagination(req.query, 50);
+
     const studentWhere: Prisma.StudentWhereInput = { is_active: true };
     if (search) {
       const numericSearch = Number(search);
@@ -359,8 +363,7 @@ router.get(
     const totalCollected = paidCount * week.amount;
     const targetAmount = totalStudents * week.amount;
 
-    res.json({
-      success: true,
+    successResponse(res, {
       week: serializeKasWeek(week),
       stats: {
         total_students: totalStudents,
@@ -375,7 +378,8 @@ router.get(
         collection_percentage:
           targetAmount > 0 ? Math.round((totalCollected / targetAmount) * 1000) / 10 : 0,
       },
-      data: studentList,
+      items: studentList.slice(skip, skip + take),
+      pagination: buildPaginationMeta(totalStudents, page, perPage),
     });
   })
 );
@@ -404,6 +408,7 @@ router.get(
     const type = req.query.type ? String(req.query.type) : undefined;
     const year = req.query.year ? Number(req.query.year) : null;
     const month = req.query.month ? Number(req.query.month) : null;
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const where: Prisma.KasWeekWhereInput = {};
     if (type === 'routine' || type === 'incidental') {
@@ -439,13 +444,14 @@ router.get(
         b.id - a.id
     );
 
-    const data = sorted.map(({ payments, ...week }) => ({
+    const total = sorted.length;
+    const items = sorted.slice(skip, skip + take).map(({ payments, ...week }) => ({
       ...serializeKasWeek(week),
       paid_count: payments.length,
       total_collected: payments.reduce((sum, p) => sum + p.amount_paid, 0),
     }));
 
-    res.json({ success: true, data });
+    paginatedResponse(res, items, total, page, perPage);
   })
 );
 
@@ -456,9 +462,7 @@ router.post(
     const type: KasWeekType = validated.type ?? 'routine';
 
     if (type === 'routine' && (!validated.week || !validated.month || !validated.year)) {
-      res.status(422).json({
-        success: false,
-        message: 'Validation error',
+      errorResponse(res, 'Validation error', 422, {
         errors: {
           week: ['week, month, dan year wajib diisi untuk tipe routine'],
         },
@@ -491,11 +495,12 @@ router.post(
 
     await kasSpreadsheetService.syncQuietly();
 
-    res.status(201).json({
-      success: true,
-      message: `${week.type === 'incidental' ? 'Iuran khusus' : 'Kas week'} created successfully`,
-      data: serializeKasWeek(week),
-    });
+    successResponse(
+      res,
+      serializeKasWeek(week),
+      `${week.type === 'incidental' ? 'Iuran khusus' : 'Kas week'} created successfully`,
+      201
+    );
   })
 );
 
@@ -504,17 +509,17 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     const week = await prisma.kasWeek.findUnique({ where: { id } });
     if (!week) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
-    res.json({ success: true, data: serializeKasWeek(week) });
+    successResponse(res, serializeKasWeek(week));
   })
 );
 
@@ -523,13 +528,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     const existing = await prisma.kasWeek.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
@@ -568,11 +573,7 @@ router.put(
 
     await kasSpreadsheetService.syncQuietly();
 
-    res.json({
-      success: true,
-      message: 'Kas week updated successfully',
-      data: serializeKasWeek(week),
-    });
+    successResponse(res, serializeKasWeek(week), 'Kas week updated successfully');
   })
 );
 
@@ -581,23 +582,20 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     const existing = await prisma.kasWeek.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Kas week not found' });
+      errorResponse(res, 'Kas week not found', 404);
       return;
     }
 
     await prisma.kasWeek.delete({ where: { id } });
     await kasSpreadsheetService.syncQuietly();
 
-    res.json({
-      success: true,
-      message: 'Kas week deleted successfully',
-    });
+    successResponse(res, null, 'Kas week deleted successfully');
   })
 );
 
@@ -628,8 +626,7 @@ router.get(
     const search = req.query.search ? String(req.query.search).trim() : '';
     const year = req.query.year ? Number(req.query.year) : null;
     const month = req.query.month ? Number(req.query.month) : null;
-    const page = parseIntParam(req.query.page, 1);
-    const perPage = parseIntParam(req.query.per_page, 10);
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const where: Prisma.KasExpenseWhereInput = {};
     if (search) {
@@ -653,21 +650,12 @@ router.get(
       prisma.kasExpense.findMany({
         where,
         orderBy: [{ expense_date: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * perPage,
-        take: perPage,
+        skip,
+        take,
       }),
     ]);
 
-    res.json({
-      success: true,
-      data: expenses.map(serializeKasExpense),
-      pagination: {
-        current_page: page,
-        last_page: Math.max(1, Math.ceil(total / perPage)),
-        per_page: perPage,
-        total,
-      },
-    });
+    paginatedResponse(res, expenses.map(serializeKasExpense), total, page, perPage);
   })
 );
 
@@ -694,11 +682,7 @@ router.post(
 
     await kasSpreadsheetService.syncQuietly();
 
-    res.status(201).json({
-      success: true,
-      message: 'Expense created successfully',
-      data: serializeKasExpense(expense),
-    });
+    successResponse(res, serializeKasExpense(expense), 'Expense created successfully', 201);
   })
 );
 
@@ -707,30 +691,30 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Expense not found' });
+      errorResponse(res, 'Expense not found', 404);
       return;
     }
 
     const expense = await prisma.kasExpense.findUnique({ where: { id } });
     if (!expense) {
-      res.status(404).json({ success: false, message: 'Expense not found' });
+      errorResponse(res, 'Expense not found', 404);
       return;
     }
 
-    res.json({ success: true, data: serializeKasExpense(expense) });
+    successResponse(res, serializeKasExpense(expense));
   })
 );
 
 const handleUpdateExpense = asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) {
-    res.status(404).json({ success: false, message: 'Expense not found' });
+    errorResponse(res, 'Expense not found', 404);
     return;
   }
 
   const existing = await prisma.kasExpense.findUnique({ where: { id } });
   if (!existing) {
-    res.status(404).json({ success: false, message: 'Expense not found' });
+    errorResponse(res, 'Expense not found', 404);
     return;
   }
 
@@ -757,11 +741,7 @@ const handleUpdateExpense = asyncHandler(async (req, res) => {
 
   await kasSpreadsheetService.syncQuietly();
 
-  res.json({
-    success: true,
-    message: 'Expense updated successfully',
-    data: serializeKasExpense(expense),
-  });
+  successResponse(res, serializeKasExpense(expense), 'Expense updated successfully');
 });
 
 // Support both PUT and POST (for multipart/form-data with _method=PUT compatibility)
@@ -773,13 +753,13 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Expense not found' });
+      errorResponse(res, 'Expense not found', 404);
       return;
     }
 
     const existing = await prisma.kasExpense.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Expense not found' });
+      errorResponse(res, 'Expense not found', 404);
       return;
     }
 
@@ -790,10 +770,7 @@ router.delete(
     await prisma.kasExpense.delete({ where: { id } });
     await kasSpreadsheetService.syncQuietly();
 
-    res.json({
-      success: true,
-      message: 'Expense deleted successfully',
-    });
+    successResponse(res, null, 'Expense deleted successfully');
   })
 );
 
@@ -805,7 +782,7 @@ router.get(
   '/spreadsheet/status',
   asyncHandler(async (_req, res) => {
     const status = await kasSpreadsheetService.getStatus();
-    res.json({ success: true, data: status });
+    successResponse(res, status);
   })
 );
 
@@ -813,7 +790,7 @@ router.get(
   '/spreadsheet/payload',
   asyncHandler(async (_req, res) => {
     const payload = await kasSpreadsheetService.buildPayload();
-    res.json({ success: true, data: payload });
+    successResponse(res, payload);
   })
 );
 
@@ -824,20 +801,23 @@ router.post(
     const result = await kasSpreadsheetService.sync(webhookUrl);
 
     if (!result.success) {
-      res.status(422).json({
-        success: false,
-        message: result.message || 'Sinkronisasi ke Google Spreadsheet gagal',
-        error_detail: result.error_detail ?? null,
-      });
+      errorResponse(
+        res,
+        result.message || 'Sinkronisasi ke Google Spreadsheet gagal',
+        422,
+        result.error_detail ?? null
+      );
       return;
     }
 
-    res.json({
-      success: true,
-      message: result.message,
-      synced_at: result.synced_at ?? new Date().toISOString(),
-      data: result.data ?? null,
-    });
+    successResponse(
+      res,
+      {
+        synced_at: result.synced_at ?? new Date().toISOString(),
+        result: result.data ?? null,
+      },
+      result.message
+    );
   })
 );
 

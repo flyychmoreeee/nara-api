@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { parseBool, parseId } from '../lib/query';
+import { parseBool, parseId, parsePagination, resolveSemesterFilter } from '../lib/query';
+import { errorResponse, paginatedResponse, successResponse } from '../lib/response';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
 const router = Router();
@@ -45,9 +46,17 @@ router.get(
     const courseId = req.query.course_id ? parseId(String(req.query.course_id)) : null;
     const isCompleted = parseBool(req.query.is_completed);
     const status = req.query.status ? String(req.query.status) : undefined;
+    const { page, perPage, skip, take } = parsePagination(req.query);
 
     const where: Prisma.TaskWhereInput = {};
-    if (courseId) where.course_id = courseId;
+    if (courseId) {
+      where.course_id = courseId;
+    } else {
+      const semesterId = await resolveSemesterFilter(req.query.semester_id);
+      if (semesterId) {
+        where.course = { semester_id: semesterId };
+      }
+    }
 
     if (isCompleted !== undefined) {
       where.is_completed = isCompleted;
@@ -57,17 +66,22 @@ router.get(
       where.is_completed = true;
     }
 
-    const tasks = await prisma.task.findMany({
-      where,
-      include: { course: { include: { semester: true } } },
-      orderBy: [
-        { is_completed: 'asc' },
-        { due_date: { sort: 'asc', nulls: 'last' } },
-        { created_at: 'desc' },
-      ],
-    });
+    const [total, tasks] = await Promise.all([
+      prisma.task.count({ where }),
+      prisma.task.findMany({
+        where,
+        include: { course: { include: { semester: true } } },
+        orderBy: [
+          { is_completed: 'asc' },
+          { due_date: { sort: 'asc', nulls: 'last' } },
+          { created_at: 'desc' },
+        ],
+        skip,
+        take,
+      }),
+    ]);
 
-    res.json({ success: true, data: tasks });
+    paginatedResponse(res, tasks, total, page, perPage);
   })
 );
 
@@ -86,11 +100,7 @@ router.post(
       include: { course: true },
     });
 
-    res.status(201).json({
-      success: true,
-      message: 'Task created successfully',
-      data: task,
-    });
+    successResponse(res, task, 'Task created successfully', 201);
   })
 );
 
@@ -99,13 +109,13 @@ router.patch(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
     const existing = await prisma.task.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
@@ -115,11 +125,7 @@ router.patch(
       include: { course: true },
     });
 
-    res.json({
-      success: true,
-      message: 'Task status updated successfully',
-      data: task,
-    });
+    successResponse(res, task, 'Task status updated successfully');
   })
 );
 
@@ -128,7 +134,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
@@ -138,11 +144,11 @@ router.get(
     });
 
     if (!task) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
-    res.json({ success: true, data: task });
+    successResponse(res, task);
   })
 );
 
@@ -151,13 +157,13 @@ router.put(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
     const existing = await prisma.task.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
@@ -176,11 +182,7 @@ router.put(
       include: { course: true },
     });
 
-    res.json({
-      success: true,
-      message: 'Task updated successfully',
-      data: task,
-    });
+    successResponse(res, task, 'Task updated successfully');
   })
 );
 
@@ -189,22 +191,19 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
     const existing = await prisma.task.findUnique({ where: { id } });
     if (!existing) {
-      res.status(404).json({ success: false, message: 'Task not found' });
+      errorResponse(res, 'Task not found', 404);
       return;
     }
 
     await prisma.task.delete({ where: { id } });
 
-    res.json({
-      success: true,
-      message: 'Task deleted successfully',
-    });
+    successResponse(res, null, 'Task deleted successfully');
   })
 );
 
